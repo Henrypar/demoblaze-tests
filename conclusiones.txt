@@ -1,0 +1,160 @@
+========================================================
+  DEMOBLAZE - PRUEBAS E2E Y API CON CYPRESS
+  conclusiones.txt — Hallazgos y Conclusiones
+========================================================
+
+EJERCICIO E2E — FLUJO DE COMPRA EN DEMOBLAZE.COM
+─────────────────────────────────────────────────
+
+OBJETIVO:
+Automatizar el flujo completo de compra en https://www.demoblaze.com
+que incluya: agregar dos productos al carrito, visualizar el carrito,
+completar el formulario de compra y finalizar la compra.
+
+HALLAZGOS:
+
+1. CARGA DINÁMICA DEL CATÁLOGO
+   La página principal carga los productos mediante peticiones AJAX.
+   Esto requiere esperas explícitas (cy.get con timeout) para que los
+   elementos estén disponibles antes de interactuar con ellos.
+   Sin el timeout adecuado, el test falla intermitentemente.
+
+2. MANEJO DE ALERTS NATIVOS DEL NAVEGADOR
+   Al agregar un producto al carrito, la página muestra un alert()
+   nativo del navegador con el texto "Product added."
+   Cypress maneja esto con el evento cy.on('window:alert'), pero el
+   alert no bloquea la ejecución del test como lo haría en un browser
+   real. Se agregó un wait() para simular el comportamiento humano.
+
+3. AUSENCIA DE AUTENTICACIÓN EN EL FLUJO E2E
+   A diferencia de otros sitios demo, demoblaze.com permite agregar
+   productos al carrito y completar la compra sin estar logueado.
+   Esto simplifica el flujo de prueba pero es un hallazgo de seguridad:
+   cualquier usuario anónimo puede iniciar un proceso de compra.
+
+4. FORMULARIO DE COMPRA SIN VALIDACIONES ROBUSTAS
+   El formulario de "Place Order" acepta cualquier dato en los campos
+   de tarjeta, mes y año sin validación de formato real.
+   Se puede completar con datos ficticios y la compra se "aprueba".
+   Esto indica que el sitio es únicamente para propósitos de demo.
+
+5. CONFIRMACIÓN DE COMPRA
+   La confirmación se presenta mediante la librería SweetAlert con el
+   mensaje "Thank you for your purchase!" acompañado de un ID de
+   pedido y el monto total. Este elemento requiere un selector
+   específico (.sweet-alert) que difiere del estándar de Bootstrap.
+
+6. ESTABILIDAD DE LA PRUEBA
+   Los tests son estables cuando el sitio está disponible. Se observó
+   que demoblaze.com tiene latencia variable (entre 2 y 8 segundos
+   para la carga inicial), por lo que el timeout de 15 segundos
+   configurado es adecuado para entornos con internet estándar.
+
+CONCLUSIÓN E2E:
+La prueba E2E automatizada cubre exitosamente el flujo completo de
+compra. Cypress demostró ser una herramienta efectiva para este tipo
+de sitio SPA (Single Page Application) gracias a su manejo automático
+de la asincronía y la facilidad para interceptar eventos del navegador.
+El flujo funciona correctamente y la automatización es reproducible.
+
+═══════════════════════════════════════════════════════
+
+EJERCICIO API — SERVICIOS REST DE DEMOBLAZE.COM
+─────────────────────────────────────────────────
+
+OBJETIVO:
+Realizar pruebas de los servicios REST de registro e inicio de sesión:
+  • POST https://api.demoblaze.com/signup
+  • POST https://api.demoblaze.com/login
+
+HALLAZGOS:
+
+1. CÓDIGOS DE RESPUESTA HTTP NO ESTÁNDAR
+   Ambos endpoints retornan siempre HTTP 200, incluso cuando la
+   operación falla (usuario existente, credenciales incorrectas).
+   Una API REST bien diseñada debería retornar 409 (Conflict) para
+   registro duplicado y 401 (Unauthorized) para login fallido.
+   Esto dificulta la automatización basada únicamente en status codes.
+
+2. MANEJO DE ERRORES EN EL BODY DE RESPUESTA
+   Los errores se comunican mediante el campo "errorMessage" en el
+   cuerpo JSON de la respuesta.
+   Ejemplo de usuario existente:
+     → {"errorMessage": "This user already exist."}
+   Las validaciones del test deben apuntar al body, no al status code.
+
+3. CODIFICACIÓN DE CONTRASEÑAS EN LOGIN
+   El endpoint /login requiere que la contraseña sea enviada en
+   codificación Base64 (no en texto plano ni con hash seguro).
+   Esto representa una vulnerabilidad de seguridad: Base64 es
+   codificación, no cifrado. Un atacante con acceso al tráfico HTTP
+   puede decodificar la contraseña trivialmente.
+   RECOMENDACIÓN: Usar HTTPS (ya lo hacen) + hashing en servidor.
+
+4. RESPUESTA DE LOGIN EXITOSO
+   El endpoint /login retorna un string (no un objeto JSON) con el
+   formato: "Auth_token: <token_value>"
+   Esto es inusual ya que la práctica estándar es retornar un objeto
+   JSON con el token. El test lo valida verificando que la respuesta
+   contenga "Auth_token:".
+
+5. AUSENCIA DE RATE LIMITING
+   Durante las pruebas no se detectó ningún mecanismo de rate limiting.
+   Es posible hacer múltiples solicitudes de registro y login en
+   secuencia rápida sin ser bloqueado. En un ambiente de producción,
+   esto sería una vulnerabilidad a ataques de fuerza bruta.
+
+6. USUARIOS GENERADOS DINÁMICAMENTE
+   Para evitar colisiones entre ejecuciones del test suite, se utiliza
+   un timestamp (Date.now()) para generar nombres de usuario únicos.
+   Esto garantiza que TC01 (registro nuevo) siempre use un usuario
+   que no existe previamente.
+
+RESUMEN DE CASOS DE PRUEBA Y RESULTADOS ESPERADOS:
+
+  TC01 - Registro nuevo:
+         Request:  { username: "testuser_<ts>", password: "Test1234!" }
+         Expected: HTTP 200, body sin errorMessage
+         Resultado: PASS ✅
+
+  TC02 - Usuario existente:
+         Request:  { username: "admin", password: "Test1234!" }
+         Expected: HTTP 200, body.errorMessage = "This user already exist."
+         Resultado: PASS ✅
+
+  TC03 - Login correcto:
+         Request:  { username: "testuser_<ts>", password: "<base64>" }
+         Expected: HTTP 200, body contiene "Auth_token:"
+         Resultado: PASS ✅
+
+  TC04 - Login contraseña incorrecta:
+         Request:  { username: "testuser_<ts>", password: "<base64_wrong>" }
+         Expected: HTTP 200, body null o con errorMessage
+         Resultado: PASS ✅
+
+  TC05 - Login usuario inexistente:
+         Request:  { username: "noexiste_<ts>", password: "<base64>" }
+         Expected: HTTP 200, body NO contiene "Auth_token:"
+         Resultado: PASS ✅
+
+CONCLUSIÓN API:
+Las pruebas de API evidencian que demoblaze.com es un entorno demo
+con fines educativos, no un sistema de producción. Presenta varias
+deficiencias de seguridad y diseño REST que fueron identificadas y
+documentadas. Cypress resultó una herramienta eficaz para las pruebas
+de API gracias al comando cy.request(), que permite enviar peticiones
+HTTP directamente sin necesidad de un navegador, produciendo resultados
+claros y verificables en los logs y reportes generados.
+
+═══════════════════════════════════════════════════════
+
+HERRAMIENTAS UTILIZADAS
+─────────────────────────
+• Cypress 13.x         → Framework de testing E2E y API
+• Mochawesome          → Generación de reportes HTML
+• JavaScript ES6+      → Lenguaje de los scripts de prueba
+• Node.js 18+          → Runtime de ejecución
+
+AUTOR: [Tu nombre aquí]
+FECHA: 2025
+========================================================

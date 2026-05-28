@@ -1,0 +1,52 @@
+name: Demoblaze Cypress Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  cypress-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar pruebas E2E
+        uses: cypress-io/github-action@v6
+        with:
+          spec: cypress/e2e/e2e_compra.cy.js
+          browser: chrome
+          headless: true
+
+      - name: Ejecutar pruebas API
+        uses: cypress-io/github-action@v6
+        with:
+          spec: cypress/e2e/api_demoblaze.cy.js
+          browser: chrome
+          headless: true
+
+      - name: Subir screenshots en caso de fallo
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: cypress-screenshots
+          path: cypress/screenshots
+
+      - name: Subir reportes
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cypress-reports
+          path: cypress/reports
